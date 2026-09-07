@@ -10,7 +10,8 @@ import re
 # Fields a recruiter may filter on. Map each to the expected value type so
 # the validator can reject type mismatches deterministically.
 FIELD_TYPES: dict[str, str] = {
-    "location": "string",
+    "location": "string",             # a specific city
+    "country": "string",              # country-level, from real gazetteer data (not city-level)
     "experience": "number",          # total years of experience
     "skill": "string",               # a single skill name (contains check)
     "skill_experience": "number",    # years for a *specific* skill
@@ -21,6 +22,13 @@ FIELD_TYPES: dict[str, str] = {
     "company_tier": "ordinal",       # Low / Medium / High, from a ranking dataset
     "notice_period": "number",       # numeric, paired with a unit
     "relocation": "boolean",         # willing to relocate
+    "job_title": "string",           # position/role title(s) held
+    "certification": "string",       # certification name(s), free-text (contains check)
+    "employment_gap_months": "number",  # longest single employment gap, in months
+    "company_type": "string",        # Product / Service / Both, from cached LLM classification
+    "domain": "string",              # industry/functional domain (e.g. "FinTech", "Healthcare
+                                      # IT Engineering"), classified from real experience text
+                                      # -- see experience_index/classifications.jsonl
 }
 
 ALLOWED_FIELDS: list[str] = list(FIELD_TYPES.keys())
@@ -29,6 +37,7 @@ ALLOWED_FIELDS: list[str] = list(FIELD_TYPES.keys())
 # raw field keys like "skill_experience".
 FIELD_LABELS: dict[str, str] = {
     "location": "location",
+    "country": "country",
     "experience": "years of experience",
     "skill": "skill",
     "skill_experience": "years of experience with a specific skill",
@@ -39,6 +48,11 @@ FIELD_LABELS: dict[str, str] = {
     "company_tier": "company ranking/tier",
     "notice_period": "notice period",
     "relocation": "willingness to relocate",
+    "job_title": "job title/role held",
+    "certification": "certification",
+    "employment_gap_months": "longest employment gap (months)",
+    "company_type": "company type (product/service)",
+    "domain": "industry/functional domain",
 }
 
 # Fields that MUST carry a `skill` key (which skill the number refers to).
@@ -69,7 +83,12 @@ OPERATORS_BY_TYPE: dict[str, set[str]] = {
 # failing to match on phrasing/pluralization. Word-boundary matching (not
 # plain substring) avoids false positives like "Systems" containing "ms".
 _DEGREE_KEYWORDS: list[tuple[int, tuple[str, ...]]] = [
-    (5, ("phd", "doctorate", "doctorates")),
+    # "doctor of philosophy" is the single most common full-length way a
+    # PhD is actually written on a resume/transcript -- confirmed missing
+    # here (returned no rank at all, not even ranked below a Bachelor's)
+    # until this was added, silently breaking a real "PhD + Bachelor's"
+    # candidate's degree-level down to just "Bachelor".
+    (5, ("phd", "doctorate", "doctorates", "doctor of philosophy", "dphil", "doctoral")),
     (4, ("master", "masters", "mba", "mtech", "msc", "ms")),
     (3, ("bachelor", "bachelors", "btech", "bsc", "bs")),
     (2, ("diploma", "diplomas", "associate", "associates")),
@@ -105,6 +124,29 @@ def education_rank(text: str | None) -> int | None:
     return None
 
 
+def bare_degree_rank(text: str | None) -> int | None:
+    """Rank ONLY if `text`, once stripped of filler words ("degree",
+    "level", "holder"), IS ENTIRELY a degree-level keyword phrase (e.g.
+    "PhD", "bachelor's degree") -- not just contains one as a substring of
+    some longer, unrelated real value. Deliberately stricter than
+    education_rank (which scans for a keyword anywhere in longer resume
+    text, e.g. a job description) -- this is for self-healing a filter
+    value the LLM put in the WRONG field (see validation.py): confirmed
+    live, "PhD" and "bachelor degree" both got routed into `job_title`
+    instead of `education`. Auto-correcting that is only safe because the
+    value is nothing BUT the degree word -- "PhD Research Manager" is a
+    real, different job title that happens to mention a degree, and must
+    NOT be reinterpreted as an education filter."""
+    if not text or not isinstance(text, str):
+        return None
+    norm = _normalize_degree_text(text.strip())
+    norm = re.sub(r"\s*(degrees?|levels?|holders?)\s*$", "", norm).strip()
+    for rank, keywords in _DEGREE_KEYWORDS:
+        if norm in keywords:
+            return rank
+    return None
+
+
 # Shared Low/Medium/High tier scale, used by both college_tier (from
 # master_universities.csv) and company_tier (from company_ranks.json).
 # Ranked, not just labeled, so "top tier" can mean "gte High" the same way
@@ -137,4 +179,7 @@ GENERIC_FILLER_WORDS = {
 }
 
 
-VALID_INTENTS = {"FILTER_CANDIDATES", "CLARIFY", "UNSUPPORTED_FILTER", "LOOKUP"}
+VALID_INTENTS = {
+    "FILTER_CANDIDATES", "CLARIFY", "UNSUPPORTED_FILTER", "LOOKUP",
+    "EXPERIENCE_SEARCH",
+}

@@ -6,6 +6,7 @@ from app.models.schemas import Chip, Filter
 _OP_SYMBOL = {"gte": "≥", "lte": "≤", "gt": ">", "lt": "<"}
 _FIELD_ICON = {
     "location": "📍",
+    "country": "🌍",
     "experience": "🧭",
     "skill": "🧩",
     "skill_experience": "🧩",
@@ -16,6 +17,11 @@ _FIELD_ICON = {
     "company_tier": "🏆",
     "notice_period": "⏱️",
     "relocation": "✈️",
+    "job_title": "💼",
+    "certification": "📜",
+    "employment_gap_months": "🕳️",
+    "company_type": "🏭",
+    "domain": "🏦",
 }
 
 
@@ -42,8 +48,18 @@ def chip_label(f: Filter) -> str:
         unit = f.unit or "days"
         return f"{icon} Notice {sym} {f.value} {unit}".strip()
     if f.field == "skill":
-        prefix = "No " if f.operator in {"not_contains", "not_equals"} else ""
-        return f"{icon} {prefix}{f.value}".strip()
+        prefix = "No " if f.operator in {"not_contains", "not_in"} else ""
+        # A skill concept expanded via the taxonomy (e.g. "machine learning"
+        # -> its real tools) carries a LIST here, not a single string --
+        # show the representative (first/canonical) term plus a count rather
+        # than a raw Python list repr.
+        if isinstance(f.value, list):
+            label = str(f.value[0]) if f.value else ""
+            if len(f.value) > 1:
+                label += f" +{len(f.value) - 1} more"
+        else:
+            label = f.value
+        return f"{icon} {prefix}{label}".strip()
     if f.field == "relocation":
         return f"{icon} Willing to relocate"
     if f.field == "college_tier":
@@ -58,6 +74,19 @@ def chip_label(f: Filter) -> str:
     if f.field == "company":
         prefix = "Not at " if f.operator in {"not_contains", "not_equals"} else ""
         return f"{icon} {prefix}{f.value}".strip()
+    if f.field == "company_type":
+        label = "/".join(f.value) if isinstance(f.value, list) else f.value
+        prefix = "Not " if f.operator in {"not_contains", "not_in", "not_equals"} else ""
+        return f"{icon} {prefix}{label}-based".strip()
+    if f.field == "job_title":
+        prefix = "Not " if f.operator in {"not_contains", "not_equals"} else ""
+        return f"{icon} {prefix}{f.value}".strip()
+    if f.field == "certification":
+        prefix = "No " if f.operator in {"not_contains", "not_equals"} else ""
+        return f"{icon} {prefix}{f.value}".strip()
+    if f.field == "employment_gap_months":
+        sym = _OP_SYMBOL.get(f.operator, "")
+        return f"{icon} Gap {sym} {f.value} mo".strip()
     prefix = "Not " if f.operator in {"not_equals", "not_contains", "not_in"} else ""
     return f"{icon} {prefix}{f.value}".strip()
 
